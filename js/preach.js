@@ -2,7 +2,7 @@
 // sermon timer, a lock against stray touches, and the screen kept awake.
 
 import * as db from './db.js';
-import { drawStroke } from './ink.js';
+import { drawStroke, trimHook } from './ink.js';
 
 const $ = id => document.getElementById(id);
 const TIMER_KEY = 'letspreach.timer';
@@ -242,6 +242,7 @@ export function initPreach({ toast, prefs, savePrefs }) {
         if (a.gone.length) action(holder, () => { list.push(...a.gone); }, () => { deck.ink[holder.dataset.n] = inkOf(holder.dataset.n).filter(s => !a.gone.includes(s)); });
         return;
       }
+      if (a.stroke.tool === 'pen') a.stroke.pts = trimHook(a.stroke.pts, a.stroke.size);
       list.push(a.stroke);
       action(holder, () => { deck.ink[holder.dataset.n] = inkOf(holder.dataset.n).filter(s => s !== a.stroke); }, () => { inkOf(holder.dataset.n).push(a.stroke); });
     };

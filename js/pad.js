@@ -2,7 +2,7 @@
 // writes, a finger scrolls the sheet. Strokes use the same pen renderer as the page,
 // and are kept in pad units (400 wide) so they scale with the sheet.
 
-import { drawStroke } from './ink.js';
+import { drawStroke, trimHook } from './ink.js';
 
 export const PAD_W = 400;
 const MAX_DPR = 2;
@@ -101,6 +101,7 @@ export class Pad {
       return;
     }
     const s = a.stroke;
+    s.pts = trimHook(s.pts, s.size);
     this.data.strokes.push(s);
     if (maxY(s) > this.data.h - 30) this.data.h = Math.ceil(maxY(s) + 120); // room to keep writing
     this.opts.pushAction({

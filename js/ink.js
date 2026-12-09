@@ -481,7 +481,8 @@ export class Ink {
       const b = bboxOf(a);
       if (b[2] - b[0] < a.size * 2.4 + 6 && b[3] - b[1] < a.size * 2.4 + 6) { this._liveEnd(); return; } // a tap, not a shape
     }
-    const stroke = { id: a.id, tool: a.tool, color: a.color, size: a.size, pressure: a.pressure, pts };
+    const stroke = { id: a.id, tool: a.tool, color: a.color, size: a.size, pressure: a.pressure,
+      pts: a.tool === 'pen' && !a.kind && !a.snapped && !a.ruled ? trimHook(pts, a.size) : pts };
     if (a.poly) stroke.poly = true;
     if (a.sm && !a.snapped) stroke.sm = a.sm;
     stroke.bbox = bboxOf(stroke);
@@ -713,7 +714,15 @@ export class Ink {
     ctx.setTransform(k, 0, 0, k, -dx, -dy);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    drawStroke(ctx, a.pred && a.pred.length ? { ...a, pts: a.pts.concat(a.pred) } : a, false);
+    // Reach half way toward where the Pencil is predicted to be: it cuts the felt lag
+    // without the overshoot that makes the end of a letter wag.
+    let pts = a.pts;
+    if (a.pred && a.pred.length && !a.kind) {
+      const n = pts.length, lx = pts[n - 3], ly = pts[n - 2];
+      const px = (lx + a.pred[0]) / 2, py = (ly + a.pred[1]) / 2;
+      if (Math.hypot(px - lx, py - ly) < 6) pts = pts.concat([px, py, pts[n - 1]]);
+    }
+    drawStroke(ctx, pts === a.pts ? a : { ...a, pts }, false);
   }
 
   _liveEnd() {
@@ -753,10 +762,10 @@ function makeCanvas(cls) {
 const r1 = v => Math.round(v * 10) / 10;
 const r2 = v => Math.round(v * 100) / 100;
 
-// Smoothing levels (index 0 is off): how far each point of the drawn line moves toward
-// the Pencil sample. The tip of the line is always the Pencil itself, so there is no lag;
-// only the line behind it is eased into a smoother curve.
-const STREAM = [1, 0.62, 0.46, 0.33];
+// Smoothing levels (index 0 is off): how widely (in logical px) the line is evened out.
+// The line always starts and ends exactly at the Pencil, so nothing lags behind it.
+const SMOOTH = [0, 0.9, 1.6, 2.6];
+const SPACING = 0.8; // the line is resampled every 0.8 px before smoothing
 
 // Hold to snap: how long the Pencil must rest, and how far it may drift (logical px).
 const HOLD_MS = 550;
@@ -984,57 +993,67 @@ function radiusAt(s, p) {
 
 function centreLine(s) {
   const P = s.pts, n = P.length / 3;
-  const t = STREAM[s.sm || 0] ?? 1;
-  // 1. Ease each point toward its sample, then let the line curve in to finish exactly
-  //    at the last sample (the Pencil), the same way while writing and after lifting.
-  const q = [P[0], P[1], P[2]];
-  let x = P[0], y = P[1], p = P[2];
-  const push = force => {
-    const m = q.length;
-    if (!force && (x - q[m - 3]) ** 2 + (y - q[m - 2]) ** 2 < 0.04) return;
-    q.push(x, y, p);
-  };
-  for (let i = 1; i < n; i++) {
-    x += (P[i * 3] - x) * t;
-    y += (P[i * 3 + 1] - y) * t;
-    p += (P[i * 3 + 2] - p) * 0.5;
-    push(false);
-  }
-  if (n > 1 && t < 1) {
-    const ex = P[(n - 1) * 3], ey = P[(n - 1) * 3 + 1];
-    for (let j = 0; j < 8 && (ex - x) ** 2 + (ey - y) ** 2 > 0.09; j++) {
-      x += (ex - x) * t; y += (ey - y) * t;
-      push(false);
-    }
-    x = ex; y = ey;
-    push(true);
-  }
-  // 2. Curve through the midpoints (never overshoots), sampled finely.
   const C = { x: [], y: [], r: [] };
-  const add = (X, Y, R) => { C.x.push(X); C.y.push(Y); C.r.push(R); };
-  const k = q.length / 3;
-  const R = i => radiusAt(s, q[i * 3 + 2]);
-  add(q[0], q[1], R(0));
-  if (k === 1) return C;
-  let sx = q[0], sy = q[1], sr = R(0);
-  for (let i = 1; i < k - 1; i++) {
-    const cx = q[i * 3], cy = q[i * 3 + 1], cr = R(i);
-    const ex = (cx + q[(i + 1) * 3]) / 2, ey = (cy + q[(i + 1) * 3 + 1]) / 2, er = (cr + R(i + 1)) / 2;
-    const len = Math.hypot(cx - sx, cy - sy) + Math.hypot(ex - cx, ey - cy);
-    const steps = Math.max(1, Math.min(24, Math.ceil(len / 1.1)));
-    for (let j = 1; j <= steps; j++) {
-      const u = j / steps, a = (1 - u) * (1 - u), b = 2 * u * (1 - u), c = u * u;
-      add(a * sx + b * cx + c * ex, a * sy + b * cy + c * ey, a * sr + b * cr + c * er);
+  if (n === 1) { C.x.push(P[0]); C.y.push(P[1]); C.r.push(radiusAt(s, P[2])); return C; }
+  // 1. Resample along the line at an even spacing, so smoothing is the same whether the
+  //    Pencil moved slowly (many close samples, most jitter) or fast.
+  const X = [P[0]], Y = [P[1]], Q = [P[2]];
+  let carry = 0;
+  for (let i = 1; i < n; i++) {
+    const x0 = P[(i - 1) * 3], y0 = P[(i - 1) * 3 + 1], p0 = P[(i - 1) * 3 + 2];
+    const x1 = P[i * 3], y1 = P[i * 3 + 1], p1 = P[i * 3 + 2];
+    const len = Math.hypot(x1 - x0, y1 - y0);
+    let d = SPACING - carry;
+    while (d <= len) {
+      const u = d / len;
+      X.push(x0 + (x1 - x0) * u); Y.push(y0 + (y1 - y0) * u); Q.push(p0 + (p1 - p0) * u);
+      d += SPACING;
     }
-    sx = ex; sy = ey; sr = er;
+    carry = len - (d - SPACING);
   }
-  const lx = q[(k - 1) * 3], ly = q[(k - 1) * 3 + 1], lr = R(k - 1);
-  const steps = Math.max(1, Math.min(24, Math.ceil(Math.hypot(lx - sx, ly - sy) / 1.1)));
-  for (let j = 1; j <= steps; j++) {
-    const u = j / steps;
-    add(sx + (lx - sx) * u, sy + (ly - sy) * u, sr + (lr - sr) * u);
+  const lx = P[(n - 1) * 3], ly = P[(n - 1) * 3 + 1];
+  if (Math.hypot(lx - X[X.length - 1], ly - Y[Y.length - 1]) > 0.05) { X.push(lx); Y.push(ly); Q.push(P[(n - 1) * 3 + 2]); }
+  // 2. Gaussian smoothing over a window that narrows toward both ends, so the line starts
+  //    where the Pencil went down and ends exactly at the Pencil: nothing trails behind it.
+  const m = X.length;
+  const sig = (SMOOTH[s.sm || 0] ?? 0) / SPACING;
+  const H = Math.ceil(sig * 2.5), Hp = Math.ceil(Math.max(sig, 1.5) * 3);
+  const blur = (A, half, sigma, i) => {
+    const h = Math.min(half, i, m - 1 - i);
+    if (h <= 0) return A[i];
+    const sg = sigma * h / half;
+    let t = 0, w = 0;
+    for (let j = -h; j <= h; j++) { const g = Math.exp(-(j * j) / (2 * sg * sg)); t += A[i + j] * g; w += g; }
+    return t / w;
+  };
+  for (let i = 0; i < m; i++) {
+    C.x.push(H ? blur(X, H, sig, i) : X[i]);
+    C.y.push(H ? blur(Y, H, sig, i) : Y[i]);
+    C.r.push(radiusAt(s, blur(Q, Hp, Math.max(sig, 1.5) * 1.2, i))); // pressure is noisier: smooth it a little more
   }
   return C;
+}
+
+// Apple Pencil often flicks a tiny hook as it lifts off the glass. Drop it: a last
+// stretch no longer than about a pen width that turns sharply away from the stroke.
+export function trimHook(P, size) {
+  const n = P.length / 3;
+  if (n < 8) return P;
+  const X = i => P[i * 3], Y = i => P[i * 3 + 1];
+  const lim = Math.max(5, size * 2.5);
+  // Walk back from the end over the last few px, looking for the sharpest turn.
+  let best = -1, bestCos = 0.25, tail = 0;
+  for (let k = n - 2; k > 0 && tail < lim; k--) {
+    tail += Math.hypot(X(k + 1) - X(k), Y(k + 1) - Y(k));
+    if (tail < 0.8) continue;
+    let j = k, before = 0;
+    while (j > 0 && before < 8) { before += Math.hypot(X(j) - X(j - 1), Y(j) - Y(j - 1)); j--; }
+    if (before < 6) break; // too short a stroke to tell a hook from the letter
+    const ax = X(k) - X(j), ay = Y(k) - Y(j), bx = X(n - 1) - X(k), by = Y(n - 1) - Y(k);
+    const cos = (ax * bx + ay * by) / ((Math.hypot(ax, ay) * Math.hypot(bx, by)) || 1);
+    if (cos < bestCos) { bestCos = cos; best = k; }
+  }
+  return best > 0 ? P.slice(0, (best + 1) * 3) : P;
 }
 
 // Filled outline for a pressure stroke. Each run is a band (one side forward, the other
