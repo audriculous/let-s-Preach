@@ -1520,10 +1520,24 @@ async function prepAhead() {
   if (prepping) { prepAgain = true; return; }
   if (settings.rosterPrep === false || !navigator.onLine) return;
   prepping = true;
-  const made = [];
+  const made = [], replaced = [];
   try {
     const soon = myUpcoming().filter(r => (new Date(r.date + 'T12:00') - new Date()) / 864e5 <= PREP_DAYS);
     const all = await prepStudies();
+    // A study the app set up by itself and you have not touched, for a Sunday whose passage
+    // (or preacher) has since changed on the roster: it is stale, so it goes.
+    if (rosterData()) {
+      const now = new Set(myUpcoming().map(r => r.date + '|' + normRef(r.passage)));
+      const today = roster.isoDay(new Date());
+      for (const st of all.slice()) {
+        if (!st.prepped || st.modified !== st.created || !st.rosterDate || st.rosterDate < today) continue;
+        if (now.has(st.rosterDate + '|' + normRef(st.rosterPassage))) continue;
+        await db.deleteStudy(st.id);
+        sync.recordDelete(st.id);
+        all.splice(all.indexOf(st), 1);
+        replaced.push(st);
+      }
+    }
     const tried = JSON.parse(localStorage.getItem('letspreach.prepTried') || '{}');
     for (const r of soon) {
       const key = r.date + '|' + normRef(r.passage);
@@ -1547,8 +1561,11 @@ async function prepAhead() {
     prepping = false;
   }
   if (prepAgain) { prepAgain = false; setTimeout(prepAhead, 0); }
+  if (replaced.length && !made.length && !study) showLibrary();
   if (made.length) {
-    toast(made.length === 1 ? `${made[0].passage} is ready for ${niceDate(made[0].date)}` : `${made.length} upcoming passages are ready`);
+    const swap = made.length === 1 && replaced.find(x => x.rosterDate === made[0].date);
+    toast(swap ? `The roster changed: ${made[0].passage} replaces ${swap.rosterPassage} for ${niceDate(made[0].date)}`
+      : made.length === 1 ? `${made[0].passage} is ready for ${niceDate(made[0].date)}` : `${made.length} upcoming passages are ready`);
     sync.schedule();
     if (!study) showLibrary();
   }
