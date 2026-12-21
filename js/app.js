@@ -1309,7 +1309,7 @@ $('pdfBtn2').addEventListener('click', doExportPdf);
 
 // ---------- preaching from a PDF ----------
 
-const preach = initPreach({ toast, prefs, savePrefs });
+const preach = initPreach({ toast, prefs, savePrefs, onClose: () => { if (!study) renderLibrary(); } });
 
 async function renderDecks() {
   let decks = [];
@@ -1332,6 +1332,19 @@ async function renderDecks() {
       <button class="del" aria-label="Remove"><svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 002 2h6a2 2 0 002-2l1-12M9 7V4h6v3"/></svg></button>`;
     li.querySelector('.title').textContent = d.name;
     li.querySelector('.sub').textContent = [`${d.pages} page${d.pages === 1 ? '' : 's'}`, d.studyId ? 'from your study' : 'PDF', (d.opened ? 'opened ' : 'added ') + when].join(' · ');
+    // When you preached it, and how long it took.
+    const runs = d.preached || [];
+    if (runs.length) {
+      const last = runs[runs.length - 1];
+      const mins = ms => { const t = Math.round(ms / 1000); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
+      const day = new Date(last.at).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+      const over = last.target ? Math.round(last.ms / 60000 - last.target) : 0;
+      const p = document.createElement('div');
+      p.className = 'deck-time' + (over > 0 ? ' over' : '');
+      p.textContent = `Preached ${day} in ${mins(last.ms)}${last.target ? ` (aim ${last.target}:00${over > 0 ? `, ${over} min over` : ''})` : ''}` +
+        (runs.length > 1 ? ` · ${runs.length} times, earlier ${runs.slice(0, -1).slice(-3).reverse().map(r => mins(r.ms)).join(', ')}` : '');
+      li.querySelector('.meta').appendChild(p);
+    }
     li.addEventListener('click', e => { if (!e.target.closest('.del, .ren')) preach.open(d); });
     li.querySelector('.ren').addEventListener('click', async () => {
       const name = prompt('Name this script', d.name);

@@ -8,6 +8,10 @@ const $ = id => document.getElementById(id);
 const TIMER_KEY = 'letspreach.timer';
 const TARGETS = [10, 15, 20, 25, 30, 35, 40, 45];
 const HOLD_MS = 900;
+const AWAY_GRACE = 30 * 1000;   // lock the iPad or switch away for longer than this and the sermon has ended
+const IDLE_END = 2 * 60 * 1000; // resting at the end of the script this long, with no scrolling, asks if you have finished
+const COUNTDOWN = 30;           // seconds to say "keep going" before the timer stops itself
+const MIN_LOG = 60 * 1000;      // shorter runs are not logged as a sermon
 const INK_COLORS = ['#1f1d1a', '#c62828', '#2f5d8a', '#2e7d32'];
 const HL_COLORS = ['#ffd400', '#7ee36b', '#ff7eb6', '#6ec6ff'];
 const U = 1000; // ink is kept in page units: the full page width is 1000
@@ -63,7 +67,7 @@ function docOpts() {
   return { standardFontDataUrl: new URL('../vendor/pdfjs/standard_fonts/', import.meta.url).href, isEvalSupported: false };
 }
 
-export function initPreach({ toast, prefs, savePrefs }) {
+export function initPreach({ toast, prefs, savePrefs, onClose }) {
   const view = $('preach');
   const pages = $('preachPages');
   let deck = null, doc = null, observer = null, wake = null;
@@ -90,14 +94,80 @@ export function initPreach({ toast, prefs, savePrefs }) {
     view.classList.toggle('t-running', !!timer.start);
     $('preachTarget').textContent = timer.down ? `of ${timer.target}:00` : `/ ${timer.target}:00`;
     $('preachBar').style.width = Math.min(100, e / target * 100) + '%';
-    $('preachStart').textContent = timer.start ? 'Pause' : (e ? 'Resume' : 'Start');
+    $('preachStart').textContent = timer.start ? 'Pause' : timer.ended ? 'Start again' : (e ? 'Resume' : 'Start');
+    $('preachEnd').disabled = timer.ended || !e;
+    watchEnd();
     $('preachClock').textContent = new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
   }
 
   function startPause() {
     if (timer.start) { timer.acc += Date.now() - timer.start; timer.start = null; }
-    else timer.start = Date.now();
+    else {
+      if (timer.ended) { timer.acc = 0; timer.ended = false; } // a new run after a finished sermon
+      timer.start = Date.now();
+      lastMove = Date.now();
+    }
     saveTimer(timer); drawTimer();
+  }
+
+  // ---------- the end of the sermon ----------
+  // End it here, at a given time (the moment you locked the iPad or reached the end),
+  // log it on the script, and offer a quick way back if that was a mistake.
+  function endSermon(ms, why) {
+    if (!timer || timer.ended) return;
+    if (timer.start) { timer.acc += Date.now() - timer.start; timer.start = null; }
+    const before = timer.acc;
+    timer.acc = Math.min(timer.acc, ms ?? timer.acc);
+    timer.ended = true;
+    delete timer.awayAt;
+    saveTimer(timer);
+    hideEndNote();
+    let logged = null;
+    if (timer.acc >= MIN_LOG && deck) {
+      logged = { at: Date.now(), ms: timer.acc, target: timer.target };
+      deck.preached = [...(deck.preached || []), logged].slice(-30);
+      db.putDeck(deck).catch(() => {});
+    }
+    drawTimer();
+    showEndNote(`Sermon ended at ${fmt(timer.acc)}${why ? ' ' + why : ''}.${logged ? ' Logged on Scripts.' : ''}`, 'Not finished? Resume', () => {
+      if (logged && deck) { deck.preached = (deck.preached || []).filter(x => x !== logged); db.putDeck(deck).catch(() => {}); }
+      timer.ended = false; timer.acc = before; timer.start = Date.now(); lastMove = Date.now();
+      saveTimer(timer); hideEndNote(); drawTimer();
+    }, 15000);
+  }
+
+  let noteTimer = null, countdown = null, lastMove = Date.now();
+  function showEndNote(text, action, fn, ms) {
+    const box = $('preachEndNote');
+    box.innerHTML = `<span></span><button type="button" class="chip-btn"></button>`;
+    box.querySelector('span').textContent = text;
+    const b = box.querySelector('button');
+    b.textContent = action;
+    b.addEventListener('click', fn);
+    box.hidden = false;
+    clearTimeout(noteTimer);
+    if (ms) noteTimer = setTimeout(hideEndNote, ms);
+  }
+  function hideEndNote() { clearTimeout(noteTimer); $('preachEndNote').hidden = true; countdown = null; }
+
+  const atEnd = () => doc && pages.scrollTop + pages.clientHeight >= pages.scrollHeight - 60;
+
+  // Resting at the end of the script for a while: ask, then stop the timer after a
+  // short countdown at the time the countdown began, unless you keep going.
+  function watchEnd() {
+    if (!timer || !timer.start || timer.ended || view.hidden) { if (countdown && (!timer || !timer.start)) hideEndNote(); return; }
+    const now = Date.now();
+    if (countdown) {
+      const left = Math.ceil((countdown.until - now) / 1000);
+      if (!atEnd()) { hideEndNote(); return; }
+      if (left <= 0) { endSermon(countdown.ms, 'at the end of your script'); return; }
+      $('preachEndNote').querySelector('span').textContent = `Finished? The timer stops at ${fmt(countdown.ms)} in ${left} s.`;
+      return;
+    }
+    if (atEnd() && now - lastMove > IDLE_END && elapsed() > timer.target * 60000 * 0.5) {
+      countdown = { until: now + COUNTDOWN * 1000, ms: elapsed() };
+      showEndNote(`Finished? The timer stops at ${fmt(countdown.ms)} in ${COUNTDOWN} s.`, 'Keep going', () => { lastMove = Date.now(); hideEndNote(); });
+    }
   }
 
   // ---------- lock ----------
@@ -124,7 +194,7 @@ export function initPreach({ toast, prefs, savePrefs }) {
   lockBtn.addEventListener('contextmenu', e => e.preventDefault());
 
   // While locked, only scrolling works: no taps, no pinching, no Pencil.
-  view.addEventListener('click', e => { if (locked && !e.target.closest('#preachLock')) { e.preventDefault(); e.stopPropagation(); } }, true);
+  view.addEventListener('click', e => { if (locked && !e.target.closest('#preachLock, #preachEndNote')) { e.preventDefault(); e.stopPropagation(); } }, true);
   view.addEventListener('touchstart', e => {
     if (!locked) return;
     if (e.touches.length > 1 || [...e.touches].some(t => t.touchType === 'stylus')) e.preventDefault();
@@ -135,20 +205,31 @@ export function initPreach({ toast, prefs, savePrefs }) {
   async function keepAwake() {
     try { if ('wakeLock' in navigator && !document.hidden) wake = await navigator.wakeLock.request('screen'); } catch { wake = null; }
   }
-  // Locking the iPad, closing its cover or switching apps pauses the timer.
-  let pausedAway = false;
+  // Locking the iPad, closing its cover or switching apps stops the timer where you
+  // left. Come back within 30 seconds and it carries on as if you never left (you were
+  // still preaching); stay away longer and the sermon has ended at the moment you left.
   const pauseAway = () => {
     if (view.hidden || !timer || !timer.start) return;
     timer.acc += Date.now() - timer.start; timer.start = null;
+    timer.awayAt = Date.now();
     saveTimer(timer);
-    pausedAway = true;
   };
+  function backFromAway() {
+    if (!timer || !timer.awayAt || timer.ended) return;
+    const gap = Date.now() - timer.awayAt;
+    delete timer.awayAt;
+    if (gap <= AWAY_GRACE) {
+      timer.acc += gap; timer.start = Date.now(); lastMove = Date.now();
+      saveTimer(timer); drawTimer();
+    } else endSermon(timer.acc, 'when you locked the iPad');
+  }
   window.addEventListener('pagehide', pauseAway);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) { pauseAway(); return; }
     if (view.hidden) return;
-    keepAwake(); drawTimer();
-    if (pausedAway) { pausedAway = false; toast(`Timer paused at ${fmt(elapsed())} while you were away. ${locked ? 'Hold the lock, then tap Start and lock' : 'Tap Resume'} to carry on.`); }
+    keepAwake();
+    backFromAway();
+    drawTimer();
   });
 
   // ---------- pages ----------
@@ -165,7 +246,8 @@ export function initPreach({ toast, prefs, savePrefs }) {
     }, { root: pages, rootMargin: '1200px 0px' });
     const paint = async holder => {
       holder.dataset.done = '1';
-      const page = await doc.getPage(+holder.dataset.n);
+      let page;
+      try { page = await doc.getPage(+holder.dataset.n); } catch { return; }
       if (token !== renderToken) return;
       const full = page.getViewport({ scale: 1 }).width;
       const scale = width / (full * frac);
@@ -174,7 +256,8 @@ export function initPreach({ toast, prefs, savePrefs }) {
       const h = parseFloat(holder.style.height);
       c.width = Math.round(width * dpr); c.height = Math.round(h * dpr);
       c.style.width = width + 'px'; c.style.height = h + 'px';
-      await page.render({ canvasContext: c.getContext('2d'), viewport: vp, transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : null }).promise;
+      try { await page.render({ canvasContext: c.getContext('2d'), viewport: vp, transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : null }).promise; }
+      catch { return; } // closed or re-laid out while drawing
       if (token !== renderToken) return;
       holder.replaceChildren(c, holder.inkCanvas);
     };
@@ -313,7 +396,9 @@ export function initPreach({ toast, prefs, savePrefs }) {
     return n;
   }
 
+  pages.addEventListener('pointerdown', () => { lastMove = Date.now(); }, { passive: true });
   pages.addEventListener('scroll', () => {
+    lastMove = Date.now();
     $('preachPageNo').textContent = `${pageNow()} / ${doc ? doc.numPages : 0}`;
     clearTimeout(posTimer);
     posTimer = setTimeout(() => {
@@ -322,6 +407,16 @@ export function initPreach({ toast, prefs, savePrefs }) {
       db.putDeck(deck).catch(() => {});
     }, 600);
   }, { passive: true });
+
+  async function logStale(t) {
+    if (t.ended || t.acc < MIN_LOG) return;
+    try {
+      const other = await db.getDeck(t.deckId);
+      if (!other) return;
+      other.preached = [...(other.preached || []), { at: t.awayAt, ms: t.acc, target: t.target }].slice(-30);
+      await db.putDeck(other);
+    } catch {}
+  }
 
   // ---------- open / close ----------
   async function open(d) {
@@ -338,12 +433,16 @@ export function initPreach({ toast, prefs, savePrefs }) {
 
     const saved = loadTimer();
     timer = saved && saved.deckId === d.id ? saved : { deckId: d.id, target: prefs.preachTarget || 30, acc: 0, start: null, down: !!prefs.preachDown };
+    if (saved && saved.awayAt && saved.deckId !== d.id) logStale(saved);
+    hideEndNote();
+    lastMove = Date.now();
     renderTargets();
     drawTimer();
     clearInterval(tick);
     tick = setInterval(drawTimer, 500);
     keepAwake();
     setLocked(false);
+    backFromAway(); // the iPad may have closed the app while it was locked after the sermon
 
     d.opened = Date.now();
     db.putDeck(d).catch(() => {});
@@ -366,6 +465,8 @@ export function initPreach({ toast, prefs, savePrefs }) {
 
   function close() {
     if (locked) return;
+    if (timer && !timer.ended && elapsed() >= MIN_LOG) endSermon(elapsed(), 'when you closed it');
+    hideEndNote();
     clearTimeout(inkTimer);
     if (deck) db.putDeck(deck).catch(() => {});
     view.hidden = true;
@@ -376,6 +477,7 @@ export function initPreach({ toast, prefs, savePrefs }) {
     if (doc) { doc.destroy(); doc = null; }
     pages.innerHTML = '';
     deck = null;
+    if (onClose) onClose();
   }
 
   function renderTargets() {
@@ -385,10 +487,11 @@ export function initPreach({ toast, prefs, savePrefs }) {
 
   $('preachClose').addEventListener('click', close);
   $('preachStart').addEventListener('click', startPause);
+  $('preachEnd').addEventListener('click', () => endSermon(elapsed()));
   $('preachTime').addEventListener('click', () => { if (locked) return; timer.down = !timer.down; prefs.preachDown = timer.down; savePrefs(); saveTimer(timer); drawTimer(); });
   $('preachReset').addEventListener('click', () => {
     if (elapsed() > 0 && !confirm('Reset the timer to 0:00?')) return;
-    timer.acc = 0; timer.start = null; saveTimer(timer); drawTimer();
+    timer.acc = 0; timer.start = null; timer.ended = false; delete timer.awayAt; saveTimer(timer); hideEndNote(); drawTimer();
   });
   $('preachTargetSel').addEventListener('change', e => { timer.target = +e.target.value; prefs.preachTarget = timer.target; savePrefs(); saveTimer(timer); drawTimer(); });
   $('preachStartLock').addEventListener('click', () => { if (!timer.start) startPause(); setLocked(true); });

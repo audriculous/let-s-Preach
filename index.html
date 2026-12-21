@@ -536,6 +536,7 @@
     <div class="preach-controls">
       <button type="button" class="pill" id="preachStartLock"><span>Start and lock</span></button>
       <button type="button" class="chip-btn" id="preachStart">Start</button>
+      <button type="button" class="chip-btn" id="preachEnd" disabled>End</button>
       <button type="button" class="chip-btn" id="preachReset">Reset</button>
       <select class="field select small" id="preachTargetSel" aria-label="Sermon length"></select>
       <div class="seg"><button type="button" data-pzoom="-1" aria-label="Smaller">A−</button><button type="button" data-pzoom="1" aria-label="Bigger">A+</button></div>
@@ -551,6 +552,7 @@
       <button type="button" class="tb-btn" id="preachUndo" aria-label="Undo" title="Undo" disabled><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/></svg></button>
     </div>
     <div class="preach-pages" id="preachPages"></div>
+    <div class="preach-endnote" id="preachEndNote" role="status" hidden></div>
     <div class="preach-pageno" id="preachPageNo"></div>
     <div class="preach-locknote">Locked. Hold <svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/></svg> to unlock</div>
   </section>
