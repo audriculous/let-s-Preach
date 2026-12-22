@@ -237,5 +237,9 @@ export async function fetchRoster(link, workerUrl) {
     } catch (e) { last = e; if (e.message.startsWith('Could not find')) throw e; }
   }
   if (last && last.message === 'not-public') throw new Error('Your roster sheet is private, so the app cannot read it (Google asks it to sign in). In Google Sheets tap Share, and under General access choose Anyone with the link, Viewer. Or use File, Share, Publish to web.');
+  // A private Google Sheet usually shows up as a blocked request rather than a sign-in page.
+  if (/docs\.google\.com\/spreadsheets\/d\/(?!e\/)/.test(link)) {
+    throw new Error('Google would not hand over the sheet. It is most likely private: in Google Sheets tap Share, and under General access choose Anyone with the link, Viewer. Then tap Refresh roster.');
+  }
   throw new Error('Could not read the roster' + (workerUrl ? '' : '. Adding your Worker in Settings may help') + '.');
 }
