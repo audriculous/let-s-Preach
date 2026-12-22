@@ -281,6 +281,7 @@ async function renderLibrary() {
     });
     li.querySelector('.del').addEventListener('click', async () => {
       if (!confirm(`Delete "${s.title}"? This cannot be undone.`)) return;
+      dontPrepAgain(s);
       await db.deleteStudy(s.id);
       sync.recordDelete(s.id);
       renderLibrary();
@@ -1266,6 +1267,7 @@ $('clearInkBtn').addEventListener('click', () => {
 $('deleteStudyBtn').addEventListener('click', async () => {
   if (!confirm(`Delete "${study.title}"? This cannot be undone.`)) return;
   const id = study.id;
+  dontPrepAgain(study);
   study = null;
   await db.deleteStudy(id);
   sync.recordDelete(id);
@@ -1523,6 +1525,7 @@ let prepping = false, prepAgain = false;
 async function prepAhead() {
   if (prepping) { prepAgain = true; return; }
   if (settings.rosterPrep === false || !navigator.onLine) return;
+  if (rosterError && settings.rosterUrl) return; // the roster shown is an old copy: set nothing up from it
   prepping = true;
   const made = [], replaced = [];
   try {
@@ -1543,8 +1546,10 @@ async function prepAhead() {
       }
     }
     const tried = JSON.parse(localStorage.getItem('letspreach.prepTried') || '{}');
+    const skips = new Set(prepSkips());
     for (const r of soon) {
       const key = r.date + '|' + normRef(r.passage);
+      if (skips.has(key)) continue; // you deleted it: leave it deleted
       if (await studyFor(r, all)) continue;
       if (tried[key] && Date.now() - tried[key] < 6 * 3600e3) continue; // a failed fetch: try again later
       try {
@@ -1573,6 +1578,15 @@ async function prepAhead() {
     sync.schedule();
     if (!study) showLibrary();
   }
+}
+
+// Roster Sundays whose study you deleted: never set those up again by themselves.
+const SKIP_KEY = 'letspreach.prepSkip';
+const prepSkips = () => { try { return JSON.parse(localStorage.getItem(SKIP_KEY) || '[]'); } catch { return []; } };
+function dontPrepAgain(s) {
+  if (!s || !s.rosterDate) return;
+  const key = s.rosterDate + '|' + normRef(s.rosterPassage || (s.passage && s.passage.reference));
+  localStorage.setItem(SKIP_KEY, JSON.stringify([...new Set([...prepSkips(), key])].slice(-200)));
 }
 
 let rosterError = ''; // why the last read of the roster link failed, shown on the Next up card
