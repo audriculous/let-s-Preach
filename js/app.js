@@ -1426,8 +1426,10 @@ const isLocal = d => d.source === 'file' || d.source === 'image';
 function rosterData() {
   const data = roster.loadCached();
   if (!data) return null;
-  // A file-based roster stays until a link replaces it; a link-based one needs the link.
+  // A file-based roster stays until a link replaces it; a link-based one needs the link,
+  // and a copy read from a different link than the one in Settings is not used.
   if (isLocal(data) ? settings.rosterUrl : !settings.rosterUrl) return null;
+  if (!isLocal(data) && data.url && data.url !== settings.rosterUrl) return null;
   return data;
 }
 
@@ -1474,6 +1476,8 @@ async function renderPlanCard() {
 
 async function renderNextUp() {
   const up = myUpcoming();
+  $('rosterProblem').hidden = !rosterError || !settings.rosterUrl;
+  $('rosterProblem').querySelector('span').textContent = rosterError ? `Could not read your roster link. ${rosterError}${up.length ? ' The roster below is an older copy.' : ''}` : '';
   $('nextUp').hidden = !up.length;
   if (!up.length) return;
   const next = up[0];
@@ -1526,7 +1530,7 @@ async function prepAhead() {
     const all = await prepStudies();
     // A study the app set up by itself and you have not touched, for a Sunday whose passage
     // (or preacher) has since changed on the roster: it is stale, so it goes.
-    if (rosterData()) {
+    if (rosterData() && !rosterError) {
       const now = new Set(myUpcoming().map(r => r.date + '|' + normRef(r.passage)));
       const today = roster.isoDay(new Date());
       for (const st of all.slice()) {
@@ -1571,6 +1575,7 @@ async function prepAhead() {
   }
 }
 
+let rosterError = ''; // why the last read of the roster link failed, shown on the Next up card
 async function refreshRoster(force) {
   const data = roster.loadCached();
   if (!settings.rosterUrl) {
@@ -1580,11 +1585,13 @@ async function refreshRoster(force) {
   if (force || !data || data.source !== 'link' || Date.now() - data.fetchedAt >= 60 * 60 * 1000) {
     try {
       await roster.fetchRoster(settings.rosterUrl, settings.workerUrl);
+      rosterError = '';
       if (force) {
         const n = myUpcoming().length;
         toast(n ? `Roster updated: ${n} upcoming for you` : 'Roster read, but nothing upcoming with your name');
       }
     } catch (err) {
+      rosterError = err.message;
       if (force) toast(err.message);
     }
   }

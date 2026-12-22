@@ -1013,3 +1013,4 @@ body.preaching { overflow: hidden; }
 #preachEnd:disabled { opacity: .4; }
 .deck-time { font-size: 13.5px; color: var(--label); font-weight: 600; margin-top: 2px; }
 .deck-time.over { color: #b26a00; }
+.roster-problem { background: #fbe9c8; color: #6b4300; border-radius: 16px; padding: 12px 16px; margin: 0 0 14px; font-size: 15.5px; line-height: 1.45; font-weight: 500; }

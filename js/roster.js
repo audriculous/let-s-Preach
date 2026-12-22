@@ -233,9 +233,9 @@ export async function fetchRoster(link, workerUrl) {
       if (/^\s*<!doctype html|<html/i.test(text)) throw new Error('not-public');
       const parsed = readRoster(parseCsv(text));
       if (parsed.error) throw new Error(parsed.error);
-      return save({ fetchedAt: Date.now(), source: 'link', ...parsed });
+      return save({ fetchedAt: Date.now(), source: 'link', url: link, ...parsed });
     } catch (e) { last = e; if (e.message.startsWith('Could not find')) throw e; }
   }
-  if (last && last.message === 'not-public') throw new Error('Google returned a sign-in page. In Sheets, use File, Share, Publish to web, CSV, and paste that link.');
+  if (last && last.message === 'not-public') throw new Error('Your roster sheet is private, so the app cannot read it (Google asks it to sign in). In Google Sheets tap Share, and under General access choose Anyone with the link, Viewer. Or use File, Share, Publish to web.');
   throw new Error('Could not read the roster' + (workerUrl ? '' : '. Adding your Worker in Settings may help') + '.');
 }
