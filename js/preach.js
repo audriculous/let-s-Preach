@@ -247,6 +247,7 @@ export function initPreach({ toast, prefs, savePrefs, onClose }) {
     const paint = async holder => {
       holder.dataset.done = '1';
       let page;
+      if (!doc) return;
       try { page = await doc.getPage(+holder.dataset.n); } catch { return; }
       if (token !== renderToken) return;
       const full = page.getViewport({ scale: 1 }).width;
@@ -261,8 +262,11 @@ export function initPreach({ toast, prefs, savePrefs, onClose }) {
       if (token !== renderToken) return;
       holder.replaceChildren(c, holder.inkCanvas);
     };
-    for (let n = 1; n <= doc.numPages; n++) {
-      const page = await doc.getPage(n);
+    const d = doc;
+    if (!d) return;
+    for (let n = 1; n <= d.numPages; n++) {
+      let page;
+      try { page = await d.getPage(n); } catch { return; } // closed while laying out
       if (token !== renderToken) return;
       const v = page.getViewport({ scale: 1 });
       const holder = document.createElement('div');
@@ -456,7 +460,7 @@ export function initPreach({ toast, prefs, savePrefs, onClose }) {
       syncTrim();
       await renderAll();
       if (d.pos) requestAnimationFrame(() => { pages.scrollTop = d.pos * pages.scrollHeight; });
-      $('preachPageNo').textContent = `${pageNow()} / ${doc.numPages}`;
+      if (doc) $('preachPageNo').textContent = `${pageNow()} / ${doc.numPages}`;
     } catch (err) {
       console.error(err);
       pages.innerHTML = '<p class="preach-loading">Could not open this PDF.</p>';

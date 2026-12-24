@@ -5,6 +5,9 @@ A sermon prep notebook for iPad and Apple Pencil. Type a passage, it pulls the t
 ## Features
 
 - **Fetch any passage** from Bible Gateway: NIV, ESV, NASB, NASB 1995, CSB, NKJV, KJV, NLT, NRSVue. Or paste text, or start a blank page.
+- **Home has three sections** in a switcher at the top: **Prepare** (this week's sermon with its prep plan in one card, then new studies and your studies), **Preach** (your scripts) and **Sermon notes** (when someone else is preaching).
+- **Toolbar on one row:** your three most recent colours sit beside the tools; the pen button opens the full palette, thickness, and the pen type (**Fountain** follows pressure, **Ball** draws an even line).
+- **Pinch to zoom** the page around your fingers (the zoom shows briefly as you lift), **two-finger tap to undo**, three-finger tap to redo.
 - **Apple Pencil writes, finger scrolls.** Your palm is ignored while the Pencil is down.
 - **Pen** in 8 colours and 6 thicknesses, pressure sensitive, with **handwriting smoothing** (Off / Low / Med / High in Page options). The line is evened out along its length but always starts and ends exactly at the Pencil, so nothing trails or wags behind the tip, and the little hook the Pencil can flick as it lifts off is trimmed.
 - **Hold still to snap:** end a stroke and hold the Pencil still, and it becomes a straight line (level if nearly level) or a neat oval. Keep holding to drag the end of a line.

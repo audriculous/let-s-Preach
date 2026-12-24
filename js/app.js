@@ -140,19 +140,17 @@ const listen = initListen({
 const homeMode = () => (['listen', 'scripts'].includes(prefs.homeMode) ? prefs.homeMode : 'prep');
 function syncMode() {
   const mode = homeMode();
-  for (const [btn, m] of [['listenBtn', 'listen'], ['scriptsBtn', 'scripts']]) {
-    $(btn).classList.toggle('on', mode === m);
-    $(btn).setAttribute('aria-pressed', mode === m);
-  }
+  document.querySelectorAll('#homeTabs [data-home]').forEach(b => {
+    b.classList.toggle('active', b.dataset.home === mode);
+    b.setAttribute('aria-current', b.dataset.home === mode ? 'page' : 'false');
+  });
   $('prepArea').hidden = mode !== 'prep';
+  $('greeting').hidden = mode !== 'prep';
   $('listenArea').hidden = mode !== 'listen';
   $('scriptsArea').hidden = mode !== 'scripts';
 }
 function setHomeMode(mode) { prefs.homeMode = mode; savePrefs(); renderLibrary(); window.scrollTo(0, 0); }
-$('listenBtn').addEventListener('click', () => setHomeMode(homeMode() === 'listen' ? 'prep' : 'listen'));
-$('scriptsBtn').addEventListener('click', () => setHomeMode(homeMode() === 'scripts' ? 'prep' : 'scripts'));
-$('lnBackToPrep').addEventListener('click', () => setHomeMode('prep'));
-$('scBackToPrep').addEventListener('click', () => setHomeMode('prep'));
+document.querySelectorAll('#homeTabs [data-home]').forEach(b => b.addEventListener('click', () => { if (homeMode() !== b.dataset.home) setHomeMode(b.dataset.home); }));
 
 const sync = initSync({
   settings, saveSettings,
@@ -246,7 +244,6 @@ async function renderLibrary() {
   if (homeMode() === 'listen') { listen.renderHome(); return; }
   if (homeMode() === 'scripts') { renderDecks(); return; }
   renderNextUp();
-  renderPlanCard();
   const all = (await prepStudies()).sort((a, b) => b.updated - a.updated);
   const q = $('searchInput').value.trim().toLowerCase();
   renderFilters(all);
@@ -837,6 +834,7 @@ function setTool(tool) {
   $('menuPanel').hidden = true;
   if (tool !== 'text' && document.activeElement && document.activeElement.classList.contains('note')) document.activeElement.blur();
   ink.tool = tool;
+  closePenPop();
   sheet.syncSplitButton();
   renderColors();
   renderSizes();
@@ -851,6 +849,8 @@ function applyToolStyle() {
   if (PALETTES[t]) ink.color = prefs.color[t];
   if (SIZES[t]) ink.size = SIZES[t][prefs.size[t]] ?? SIZES[t][1];
   ink.shapeKind = prefs.shapeKind;
+  ink.penStyle = prefs.penStyle || 'fountain';
+  renderQuick();
   document.querySelector('.tool[data-tool="highlighter"]').style.setProperty('--tool-color', prefs.color.highlighter);
 }
 
@@ -869,13 +869,76 @@ function renderColors() {
     b.setAttribute('aria-label', (lasso ? 'Recolour selection ' : 'Colour ') + c);
     b.addEventListener('click', () => {
       if (lasso) { if (!ink.recolorSelection(c)) toast('Draw a loop around some ink first, then pick a colour'); return; }
-      prefs.color[t] = c; savePrefs(); applyToolStyle(); renderColors();
+      pickColor(t, c); renderColors();
       const n = document.activeElement;
       if (t === 'text' && n && n.classList.contains('note')) updateNoteStyle(n.closest('.note-wrap').dataset.id, { color: c });
     });
     g.appendChild(b);
   });
 }
+
+// The three colours you used last for this tool, kept to hand in the toolbar (as
+// GoodNotes does); the full palette, thickness and pen type sit behind the pen button.
+function pickColor(t, c) {
+  prefs.color[t] = c;
+  prefs.recent = prefs.recent || {};
+  prefs.recent[t] = [c, ...(prefs.recent[t] || []).filter(x => x !== c)].slice(0, 3);
+  savePrefs(); applyToolStyle();
+}
+
+function renderQuick() {
+  const box = $('quickColors');
+  const lasso = prefs.tool === 'lasso';
+  const t = paletteKey(prefs.tool);
+  const pal = PALETTES[t];
+  $('quickGroup').hidden = !pal && !SIZES[t];
+  box.innerHTML = '';
+  if (pal && !lasso) {
+    const recent = [...(prefs.recent && prefs.recent[t] || []), prefs.color[t], ...pal].filter((c, i, a) => a.indexOf(c) === i).slice(0, 3);
+    for (const c of recent) {
+      const b = document.createElement('button');
+      b.className = 'swatch' + (prefs.color[t] === c ? ' active' : '');
+      b.style.background = c;
+      b.setAttribute('aria-label', 'Colour ' + c);
+      b.addEventListener('click', () => {
+        pickColor(t, c);
+        const n = document.activeElement;
+        if (t === 'text' && n && n.classList.contains('note')) updateNoteStyle(n.closest('.note-wrap').dataset.id, { color: c });
+        if (!$('penPop').hidden) renderColors();
+      });
+      box.appendChild(b);
+    }
+  }
+  const dot = $('penDot');
+  dot.style.background = lasso ? 'conic-gradient(#c62828, #ffd400, #2e7d32, #2f5d8a, #6a1b9a, #c62828)' : (prefs.color[t] || 'var(--ink)');
+  const i = prefs.size[t] ?? 1;
+  dot.style.setProperty('--d', (lasso || !SIZES[t] ? 18 : 10 + i * 3) + 'px');
+}
+
+function openPenPop() {
+  const pop = $('penPop'), btn = $('penBtn');
+  renderColors(); renderSizes();
+  const t = paletteKey(prefs.tool);
+  $('colorLabel').textContent = prefs.tool === 'lasso' ? 'Recolour the selection' : 'Colour';
+  $('sizeLabel').hidden = $('sizeGroup').hidden;
+  $('sizeLabel').textContent = prefs.tool === 'shape' ? 'Shape and thickness' : t === 'text' ? 'Size' : 'Thickness';
+  $('penStyleRow').hidden = prefs.tool !== 'pen';
+  document.querySelectorAll('#penStyle button').forEach(b => b.classList.toggle('active', b.dataset.style === (prefs.penStyle || 'fountain')));
+  pop.hidden = false;
+  btn.setAttribute('aria-expanded', 'true');
+  const r = btn.getBoundingClientRect(), w = pop.offsetWidth;
+  pop.style.left = Math.max(12, Math.min(window.innerWidth - w - 12, r.left + r.width / 2 - w / 2)) + 'px';
+  pop.style.top = r.bottom + 10 + 'px';
+}
+function closePenPop() { $('penPop').hidden = true; $('penBtn').setAttribute('aria-expanded', 'false'); }
+$('penBtn').addEventListener('click', () => ($('penPop').hidden ? openPenPop() : closePenPop()));
+document.addEventListener('pointerdown', e => {
+  if (!$('penPop').hidden && !e.target.closest('#penPop, #penBtn')) closePenPop();
+}, true);
+document.querySelectorAll('#penStyle button').forEach(b => b.addEventListener('click', () => {
+  prefs.penStyle = b.dataset.style; savePrefs(); applyToolStyle();
+  document.querySelectorAll('#penStyle button').forEach(x => x.classList.toggle('active', x === b));
+}));
 
 function renderSizes() {
   const g = $('sizeGroup');
@@ -1213,10 +1276,65 @@ passageEl.addEventListener('click', e => {
   refs.tapped(el, v && v.key);
 });
 
+// ---------- two-finger gestures, as in GoodNotes ----------
+// Pinch to zoom the page around your fingers; tap with two fingers to undo, three to redo.
+// The Pencil keeps writing throughout, and one finger still scrolls.
+const ZOOM_MIN = 0.6, ZOOM_MAX = 2.5;
+let gest = null;
+const fingersOf = e => [...e.touches].filter(t => t.touchType !== 'stylus');
+const spread = f => Math.hypot(f[0].clientX - f[1].clientX, f[0].clientY - f[1].clientY);
+const midOf = f => ({ x: (f[0].clientX + f[1].clientX) / 2, y: (f[0].clientY + f[1].clientY) / 2 });
+scroller.addEventListener('touchstart', e => {
+  const f = fingersOf(e);
+  if (!study || f.length < 2 || ink.penDown || ink.tool === 'text') return;
+  if (!gest) {
+    const pb = pageBox.getBoundingClientRect();
+    gest = { t0: performance.now(), n: f.length, moved: false, d0: spread(f), m0: midOf(f), m: midOf(f), r: 1, zoom0: prefs.zoom, s0: ink.scale, pb };
+  } else gest.n = Math.max(gest.n, f.length);
+  ink.cancelStroke();
+  e.preventDefault();
+}, { passive: false, capture: true });
+scroller.addEventListener('touchmove', e => {
+  if (!gest) return;
+  const f = fingersOf(e);
+  if (f.length < 2) return;
+  e.preventDefault();
+  const m = midOf(f);
+  const r = Math.max(ZOOM_MIN / gest.zoom0, Math.min(ZOOM_MAX / gest.zoom0, spread(f) / gest.d0));
+  if (!gest.moved && (Math.abs(r - 1) > 0.04 || Math.hypot(m.x - gest.m0.x, m.y - gest.m0.y) > 12)) gest.moved = true;
+  if (!gest.moved || gest.n > 2) return;
+  gest.r = r; gest.m = m;
+  // Show the zoom straight away with a transform; the page is re-laid out when you lift.
+  pageBox.style.transformOrigin = `${gest.m0.x - gest.pb.left}px ${gest.m0.y - gest.pb.top}px`;
+  pageBox.style.transform = `translate(${m.x - gest.m0.x}px, ${m.y - gest.m0.y}px) scale(${r})`;
+}, { passive: false, capture: true });
+const endGesture = e => {
+  if (!gest || fingersOf(e).length) return;
+  const g = gest; gest = null;
+  pageBox.style.transform = ''; pageBox.style.transformOrigin = '';
+  if (!g.moved) {
+    if (performance.now() - g.t0 < 350) { if (g.n === 2) { undo(); toast('Undo'); } else if (g.n >= 3) { redo(); toast('Redo'); } }
+    return;
+  }
+  if (g.n > 2 || Math.abs(g.r - 1) < 0.02) return;
+  // Keep the spot under your fingers in place at the new zoom.
+  const px = (g.m0.x - g.pb.left) / g.s0, py = (g.m0.y - g.pb.top) / g.s0;
+  prefs.zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, Math.abs(g.zoom0 * g.r - 1) < 0.05 ? 1 : g.zoom0 * g.r));
+  savePrefs();
+  relayout();
+  const sr = scroller.getBoundingClientRect(), s1 = ink.scale;
+  scroller.scrollLeft = pageBox.offsetLeft + px * s1 - (g.m.x - sr.left);
+  scroller.scrollTop = pageBox.offsetTop + py * s1 - (g.m.y - sr.top);
+  toast(prefs.zoom === 1 ? 'Fit to width' : Math.round(prefs.zoom * 100) + '%');
+};
+scroller.addEventListener('touchend', endGesture, { capture: true });
+scroller.addEventListener('touchcancel', endGesture, { capture: true });
+scroller.addEventListener('gesturestart', e => e.preventDefault());
+
 document.querySelectorAll('[data-zoom]').forEach(b => b.addEventListener('click', () => {
   const d = +b.dataset.zoom;
   const anchor = scroller.scrollTop / ink.scale;
-  prefs.zoom = d === 0 ? 1 : Math.max(0.6, Math.min(2.5, prefs.zoom * (d > 0 ? 1.2 : 1 / 1.2)));
+  prefs.zoom = d === 0 ? 1 : Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, prefs.zoom * (d > 0 ? 1.2 : 1 / 1.2)));
   savePrefs();
   relayout();
   scroller.scrollTop = anchor * ink.scale;
@@ -1452,31 +1570,49 @@ async function studyFor(r, all) {
 // step from its plan.
 async function renderPlanCard() {
   const card = $('planCard');
+  $('nextPlan').hidden = true; $('nextPlanOpen').hidden = true;
   if (settings.planOn === false) { card.hidden = true; return; }
   const now = plan.today();
   const all = await prepStudies();
   const soon = all.filter(s => s.preached && s.preached >= now && plan.daysBetween(now, s.preached) <= 13)
     .sort((a, b) => a.preached.localeCompare(b.preached));
   const s = soon[0];
-  card.hidden = !s;
-  if (!s) return;
+  if (!s) { card.hidden = true; return; }
   const st = plan.status(s, settings, now);
   const sum = plan.summary(st, now);
+  const steps = [...st.plan.steps].sort((a, b) => a.due.localeCompare(b.due));
+  const dots = steps.map(x => {
+    const done = plan.isDone(x, s);
+    const cls = done ? 'done' : x.due < now ? 'behind' : x.due === now ? 'today' : '';
+    return `<span class="${cls}" title="${esc(x.label)}"></span>`;
+  }).join('') + `<em>${st.done} of ${st.total} done</em>`;
+  const openPlan = async () => { await openStudy(s.id); sheet.open('plan'); };
+  // When it is the sermon already showing in Next up, its plan goes there: one card, not two.
+  const up = myUpcoming();
+  const nextStudy = up.length && !$('nextUp').hidden ? await studyFor(up[0], all) : null;
+  if (nextStudy && nextStudy.id === s.id) {
+    card.hidden = true;
+    $('nextPlan').hidden = false;
+    $('nextPlanLine').textContent = sum.text;
+    $('nextPlanLine').className = 'plan-line ' + sum.tone;
+    $('nextPlanDots').innerHTML = dots;
+    $('nextPlanOpen').hidden = false;
+    $('nextPlanOpen').onclick = openPlan;
+    return;
+  }
+  card.hidden = false;
   const days = st.daysLeft;
   $('planWhen').textContent = `Prep plan · ${days === 0 ? 'Preaching today' : days === 1 ? 'Preaching tomorrow' : `${days} days to go`} · ${plan.shortDay(s.preached)}`;
   $('planPassage').textContent = s.title + (s.passage && s.passage.reference && s.passage.reference !== s.title ? ` · ${s.passage.reference}` : '');
   $('planLine').textContent = sum.text;
   $('planLine').className = 'plan-line ' + sum.tone;
-  const steps = [...st.plan.steps].sort((a, b) => a.due.localeCompare(b.due));
-  $('planDots').innerHTML = steps.map(x => {
-    const done = plan.isDone(x, s);
-    const cls = done ? 'done' : x.due < now ? 'behind' : x.due === now ? 'today' : '';
-    return `<span class="${cls}" title="${esc(x.label)}"></span>`;
-  }).join('') + `<em>${st.done} of ${st.total}</em>`;
-  $('planOpen').onclick = async () => { await openStudy(s.id); sheet.open('plan'); };
+  $('planDots').innerHTML = dots;
+  $('planOpen').onclick = openPlan;
 }
 
-async function renderNextUp() {
+async function renderNextUp() { await renderNextUpCard(); await renderPlanCard(); }
+
+async function renderNextUpCard() {
   const up = myUpcoming();
   $('rosterProblem').hidden = !rosterError || !settings.rosterUrl;
   $('rosterProblem').querySelector('span').textContent = rosterError ? `Could not read your roster link. ${rosterError}${up.length ? ' The roster below is an older copy.' : ''}` : '';

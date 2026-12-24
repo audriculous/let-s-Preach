@@ -284,6 +284,15 @@ export class Ink {
     sc.addEventListener('contextmenu', e => e.preventDefault());
   }
 
+  // A second finger landed: whatever a finger was drawing was the start of a gesture.
+  cancelStroke() {
+    const a = this.active;
+    if (!a || this.penDown) return;
+    clearTimeout(a.holdTimer);
+    this.active = null;
+    this._liveEnd();
+  }
+
   _scheduleTiles() {
     if (this.rafPending) return;
     this.rafPending = true;
@@ -368,7 +377,7 @@ export class Ink {
       tool: this.tool,
       color: this.color,
       size,
-      pressure: e.pointerType === 'pen' && !isHl,
+      pressure: e.pointerType === 'pen' && !isHl && this.penStyle !== 'ball', // ball pen: an even line
       pts: [r1(x), r1(y), r2(p)],
       sm: ruled ? 0 : this.smoothing,
       ruled,
