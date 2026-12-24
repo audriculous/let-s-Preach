@@ -12,6 +12,12 @@ const AWAY_GRACE = 30 * 1000;   // lock the iPad or switch away for longer than 
 const IDLE_END = 2 * 60 * 1000; // resting at the end of the script this long, with no scrolling, asks if you have finished
 const COUNTDOWN = 30;           // seconds to say "keep going" before the timer stops itself
 const MIN_LOG = 60 * 1000;      // shorter runs are not logged as a sermon
+// Starting by itself: steady, gradual progress down the script, the way you scroll while
+// preaching, starts the timer from your first scroll. Skimming fast does not.
+const AUTO_AFTER = 90 * 1000;   // that long scrolling gradually
+const AUTO_MOVES = 3;           // in at least this many separate moves
+const AUTO_GAP = 6 * 1000;      // moves this far apart count as separate
+const SKIM = 30 * 1000;         // more than 2.5 screens in this time is skimming, not preaching
 const INK_COLORS = ['#1f1d1a', '#c62828', '#2f5d8a', '#2e7d32'];
 const HL_COLORS = ['#ffd400', '#7ee36b', '#ff7eb6', '#6ec6ff'];
 const U = 1000; // ink is kept in page units: the full page width is 1000
@@ -97,6 +103,7 @@ export function initPreach({ toast, prefs, savePrefs, onClose }) {
     $('preachStart').textContent = timer.start ? 'Pause' : timer.ended ? 'Start again' : (e ? 'Resume' : 'Start');
     $('preachEnd').disabled = timer.ended || !e;
     watchEnd();
+    checkAutoStart();
     $('preachClock').textContent = new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
   }
 
@@ -108,6 +115,39 @@ export function initPreach({ toast, prefs, savePrefs, onClose }) {
       lastMove = Date.now();
     }
     saveTimer(timer); drawTimer();
+  }
+
+  // ---------- starting by itself ----------
+  let trail = null; // { base, far, t0, startTop, moves, lastAt }
+  const startWatch = () => { trail = { base: pages.scrollTop, far: pages.scrollTop, t0: 0, startTop: 0, moves: 0, lastAt: 0 }; };
+  const idle = () => timer && !timer.start && !timer.ended && !timer.acc;
+
+  function sawScroll() {
+    if (!trail || !idle()) return;
+    const now = Date.now(), top = pages.scrollTop, h = pages.clientHeight || 1;
+    if (top < trail.far - h * 1.5) { trail.t0 = 0; trail.moves = 0; trail.far = top; return; } // went back up: start again
+    if (top <= trail.far + 20) return;
+    if (!trail.t0) { trail.t0 = now; trail.startTop = trail.far; }
+    if (now - trail.lastAt > AUTO_GAP) trail.moves++;
+    trail.lastAt = now;
+    trail.far = top;
+    if (now - trail.t0 < SKIM && top - trail.startTop > h * 2.5) { trail.t0 = 0; trail.moves = 0; } // skimming through
+    checkAutoStart();
+  }
+
+  function checkAutoStart() {
+    if (!trail || !trail.t0 || !idle() || view.hidden) return;
+    const h = pages.clientHeight || 1;
+    if (trail.moves < AUTO_MOVES || Date.now() - trail.t0 < AUTO_AFTER || trail.far - trail.startTop < h * 0.5) return;
+    timer.acc = 0;
+    timer.start = trail.t0; // counted from your first scroll down
+    trail = null;
+    lastMove = Date.now();
+    saveTimer(timer);
+    drawTimer();
+    showEndNote(`You're preaching, so the timer started from your first scroll, ${fmt(elapsed())} ago.`, 'Not preaching? Reset', () => {
+      timer.acc = 0; timer.start = null; saveTimer(timer); hideEndNote(); drawTimer(); startWatch();
+    }, 20000);
   }
 
   // ---------- the end of the sermon ----------
@@ -403,6 +443,7 @@ export function initPreach({ toast, prefs, savePrefs, onClose }) {
   pages.addEventListener('pointerdown', () => { lastMove = Date.now(); }, { passive: true });
   pages.addEventListener('scroll', () => {
     lastMove = Date.now();
+    sawScroll();
     $('preachPageNo').textContent = `${pageNow()} / ${doc ? doc.numPages : 0}`;
     clearTimeout(posTimer);
     posTimer = setTimeout(() => {
@@ -436,7 +477,10 @@ export function initPreach({ toast, prefs, savePrefs, onClose }) {
     view.classList.toggle('dim', !!prefs.preachDim);
 
     const saved = loadTimer();
-    timer = saved && saved.deckId === d.id ? saved : { deckId: d.id, target: prefs.preachTarget || 30, acc: 0, start: null, down: !!prefs.preachDown };
+    // A sermon that has ended is in the log; opening the script again starts a fresh timer
+    // (the second service, or next time you preach it).
+    const keep = saved && saved.deckId === d.id && !saved.ended;
+    timer = keep ? saved : { deckId: d.id, target: prefs.preachTarget || 30, acc: 0, start: null, down: !!prefs.preachDown };
     if (saved && saved.awayAt && saved.deckId !== d.id) logStale(saved);
     hideEndNote();
     lastMove = Date.now();
@@ -459,7 +503,11 @@ export function initPreach({ toast, prefs, savePrefs, onClose }) {
       db.putDeck(d).catch(() => {});
       syncTrim();
       await renderAll();
-      if (d.pos) requestAnimationFrame(() => { pages.scrollTop = d.pos * pages.scrollHeight; });
+      trail = null;
+      requestAnimationFrame(() => {
+        if (d.pos) pages.scrollTop = d.pos * pages.scrollHeight;
+        requestAnimationFrame(startWatch); // watch from where the script opened
+      });
       if (doc) $('preachPageNo').textContent = `${pageNow()} / ${doc.numPages}`;
     } catch (err) {
       console.error(err);
@@ -495,7 +543,7 @@ export function initPreach({ toast, prefs, savePrefs, onClose }) {
   $('preachTime').addEventListener('click', () => { if (locked) return; timer.down = !timer.down; prefs.preachDown = timer.down; savePrefs(); saveTimer(timer); drawTimer(); });
   $('preachReset').addEventListener('click', () => {
     if (elapsed() > 0 && !confirm('Reset the timer to 0:00?')) return;
-    timer.acc = 0; timer.start = null; timer.ended = false; delete timer.awayAt; saveTimer(timer); hideEndNote(); drawTimer();
+    timer.acc = 0; timer.start = null; timer.ended = false; delete timer.awayAt; saveTimer(timer); hideEndNote(); drawTimer(); startWatch();
   });
   $('preachTargetSel').addEventListener('change', e => { timer.target = +e.target.value; prefs.preachTarget = timer.target; savePrefs(); saveTimer(timer); drawTimer(); });
   $('preachStartLock').addEventListener('click', () => { if (!timer.start) startPause(); setLocked(true); });
